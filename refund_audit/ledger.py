@@ -4,6 +4,14 @@ A supplementary batch (补账) is staged with its per-store integer-cent deltas,
 then either posted atomically or marked failed.  Batch numbers are only
 assigned when a batch is posted, so the posted sequence is always contiguous
 starting at 1.  Nothing here duplicates the whole ledger per batch.
+
+Single-day rule
+---------------
+The ledger covers one business day.  The first *posted* batch carrying a
+business date anchors the ledger date: every later batch whose business date
+differs is refused at commit time and stays 补账中 without consuming a batch
+number.  Batches without a business date post normally and never anchor the
+date.  Staged (补账中) and failed batches take no part in anchoring.
 """
 
 from __future__ import annotations
@@ -110,6 +118,54 @@ def next_seq(conn) -> int:
     return posted_watermark(conn) + 1
 
 
+def posted_biz_dates(conn) -> list[str]:
+    """All distinct non-empty business dates already in the posted ledger."""
+    rows = conn.execute(
+        "SELECT DISTINCT biz_date FROM batches "
+        "WHERE status = 'posted' AND biz_date IS NOT NULL ORDER BY biz_date"
+    ).fetchall()
+    return [row["biz_date"] for row in rows]
+
+
+def ledger_date(conn) -> str | None:
+    """The business date anchored by the posted ledger, or ``None``.
+
+    The first posted batch that carries a business date (i.e. the posted
+    batch with the smallest ``seq``) fixes the ledger date.  If no posted
+    batch has a business date yet, the ledger date is undetermined.
+    """
+    row = conn.execute(
+        "SELECT biz_date FROM batches "
+        "WHERE status = 'posted' AND biz_date IS NOT NULL "
+        "ORDER BY seq LIMIT 1"
+    ).fetchone()
+    return None if row is None else row["biz_date"]
+
+
+def ledger_date_conflict(conn) -> list[str]:
+    """Posted business dates when the ledger is no longer single-day.
+
+    A healthy single-day ledger has zero or one posted business date.  Two
+    or more distinct dates can only come from data written before this rule
+    existed; callers must then refuse new postings and new audits and show
+    the conflicting dates.
+    """
+    dates = posted_biz_dates(conn)
+    return dates if len(dates) > 1 else []
+
+
+def ensure_ledger_consistent(conn) -> None:
+    """Raise :class:`ConflictError` if the posted ledger mixes business dates."""
+    dates = ledger_date_conflict(conn)
+    if dates:
+        raise ConflictError(
+            "台账中已有不同业务日期的批次入账（冲突日期："
+            + "、".join(dates)
+            + "），台账处于日期冲突状态；请先人工处理历史数据，"
+            "在此之前拒绝新的入账和新的核查。"
+        )
+
+
 def active_batch(conn) -> Batch | None:
     row = conn.execute(
         "SELECT * FROM batches WHERE status = 'in_progress' ORDER BY id LIMIT 1"
@@ -170,16 +226,40 @@ def create_batch(conn, raw_rows, note: str = "", biz_date: str = "") -> Batch:
 
 
 def commit_batch(conn, batch_id: int) -> Batch:
-    """Post a staged batch atomically and assign the next consecutive number."""
+    """Post a staged batch atomically and assign the next consecutive number.
+
+    Posting enforces the single-day rule: the first posted batch with a
+    business date anchors the ledger date.  A later batch carrying a
+    different business date is refused, keeps its 补账中 status and never
+    consumes a batch number.  Batches without a business date always post.
+    """
     conn.execute("BEGIN IMMEDIATE")
     try:
         row = conn.execute(
-            "SELECT id, status FROM batches WHERE id = ?", (batch_id,)
+            "SELECT id, status, biz_date FROM batches WHERE id = ?", (batch_id,)
         ).fetchone()
         if row is None:
             raise ConflictError("批次不存在")
         if row["status"] != "in_progress":
             raise ConflictError(f"批次状态为 {row['status']}，只有“补账中”的批次可以入账")
+
+        # Legacy data may already mix business dates: block every new posting
+        # until a human sorts the ledger out.
+        conflicting = ledger_date_conflict(conn)
+        if conflicting:
+            raise ConflictError(
+                "台账中已有不同业务日期的批次入账（冲突日期："
+                + "、".join(conflicting)
+                + "），拒绝新入账；请先人工处理历史数据。"
+            )
+
+        anchored = ledger_date(conn)
+        candidate = row["biz_date"]
+        if anchored is not None and candidate is not None and candidate != anchored:
+            raise ConflictError(
+                f"业务日期冲突：台账日期已由首个带业务日期的入账批次定为 {anchored}，"
+                f"本批次业务日期为 {candidate}；已保留“补账中”状态，未分配批号。"
+            )
 
         expected = next_seq(conn)
         clash = conn.execute(

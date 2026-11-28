@@ -9,6 +9,9 @@
   <dl class="meta">
     <div><dt>核查时间</dt><dd>{{ run.created_at }}</dd></div>
     <div><dt>核查水位</dt><dd>已入账第 0–{{ run.watermark }} 批</dd></div>
+    <div><dt>当时台账业务日期</dt><dd>
+      {% if run.ledger_date %}{{ run.ledger_date }}{% else %}<span class="muted">未定</span>{% endif %}
+    </dd></div>
     <div><dt>页数 / 行数</dt><dd>{{ run.page_count }} 页 / {{ run.row_count }} 行</dd></div>
     <div><dt>整表同批</dt><dd>
       {% if run.same_batch_possible %}
@@ -29,6 +32,12 @@
       <p>{{ run.earliest_break_reason }}</p>
     </div>
   {% endif %}
+  {% if date_conflicts %}
+    <div class="notice danger">
+      当前台账存在不同业务日期的入账批次（冲突日期：{{ date_conflicts|join("、") }}），
+      已拒绝新的入账和新的核查；本页是冲突发生前保存的历史结论，仍可正常查看并下载原 JSON。
+    </div>
+  {% endif %}
   {% if active %}
     <div class="notice">
       批次 #{{ active.id }} 处于补账中，尚未入账，不在本次核查范围内；
@@ -39,6 +48,15 @@
     <div class="notice">
       本核查基于第 0–{{ run.watermark }} 批的历史快照；当前已入账水位已变为 0–{{ current_watermark }}。
       结论不会自动更新，如需重查请重新上传。
+    </div>
+  {% endif %}
+  {% if run.ledger_date != current_ledger_date %}
+    <div class="notice">
+      本核查当时的台账业务日期为
+      {% if run.ledger_date %}{{ run.ledger_date }}{% else %}未定{% endif %}，
+      当前台账业务日期为
+      {% if current_ledger_date %}{{ current_ledger_date }}{% else %}未定{% endif %}。
+      历史结论不会自动更新，如需按当前台账重查请重新上传。
     </div>
   {% endif %}
 </section>

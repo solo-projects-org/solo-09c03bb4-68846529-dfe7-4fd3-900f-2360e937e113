@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS audit_runs (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at           TEXT NOT NULL,
     watermark            INTEGER NOT NULL,
+    ledger_date          TEXT,                     -- single-day ledger date seen by this run; NULL = 未定
     source_filename      TEXT NOT NULL,
     page_count           INTEGER NOT NULL,
     row_count            INTEGER NOT NULL,
@@ -102,10 +103,14 @@ def _migrate(conn: sqlite3.Connection) -> None:
     Gunicorn workers each call ``init_db`` on boot, so another worker may win
     the ALTER race; a duplicate-column error is harmless in that case.
     """
-    columns = {row["name"] for row in conn.execute("PRAGMA table_info(batches)")}
-    if "biz_date" not in columns:  # pragma: no cover - only for old databases
-        try:
-            conn.execute("ALTER TABLE batches ADD COLUMN biz_date TEXT")
-        except sqlite3.OperationalError as exc:
-            if "duplicate column" not in str(exc).lower():
-                raise
+    def _add_column(table: str, column: str, decl: str) -> None:
+        columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in columns:  # pragma: no cover - only for old databases
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+
+    _add_column("batches", "biz_date", "TEXT")
+    _add_column("audit_runs", "ledger_date", "TEXT")

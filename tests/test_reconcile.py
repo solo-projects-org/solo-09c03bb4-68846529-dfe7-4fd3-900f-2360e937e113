@@ -254,3 +254,32 @@ def test_empty_page_rejected(conn):
 def test_duplicate_store_on_page_rejected(conn):
     with pytest.raises(ValueError, match="重复"):
         analyze(conn, [PageObservation(1, (("A", 0), ("A", 1)))], 0)
+
+
+def post_dated(conn, rows, biz_date):
+    batch = ledger.create_batch(conn, rows, biz_date=biz_date)
+    return ledger.commit_batch(conn, batch.id)
+
+
+def test_ledger_date_undetermined_without_dated_batches(conn):
+    post(conn, [("A", 100)])
+    result = analyze(conn, [page(1, A=100)], 1)
+    assert result.ledger_date is None
+    assert result.to_dict()["ledger_date"] is None
+
+
+def test_ledger_date_snapshot_uses_watermark(conn):
+    post_dated(conn, [("A", 100)], "2026-11-27")  # seq 1 anchors the date
+    post(conn, [("A", 50)])                       # seq 2, no business date
+    post_dated(conn, [("A", 25)], "2026-11-27")   # seq 3 same day
+
+    full = analyze(conn, [page(1, A=175)], 3)
+    assert full.ledger_date == "2026-11-27"
+
+    # A run pinned to an older watermark still sees the date anchored by seq 1.
+    old = analyze(conn, [page(1, A=100)], 1)
+    assert old.ledger_date == "2026-11-27"
+
+    # Watermark 0 predates every posted batch: the date is undetermined.
+    opening = analyze(conn, [page(1, A=0)], 0)
+    assert opening.ledger_date is None

@@ -129,6 +129,8 @@ def create_app(config: dict | None = None) -> Flask:
             "index.html",
             watermark=ledger.posted_watermark(conn),
             next_seq=ledger.next_seq(conn),
+            ledger_date=ledger.ledger_date(conn),
+            date_conflicts=ledger.ledger_date_conflict(conn),
             batches=ledger.list_batches(conn, limit=30),
             active=ledger.active_batch(conn),
             runs=reports.list_runs(conn, limit=10),
@@ -192,6 +194,8 @@ def create_app(config: dict | None = None) -> Flask:
         return render_template(
             "audit.html",
             watermark=ledger.posted_watermark(conn),
+            ledger_date=ledger.ledger_date(conn),
+            date_conflicts=ledger.ledger_date_conflict(conn),
             active=ledger.active_batch(conn),
         )
 
@@ -201,6 +205,9 @@ def create_app(config: dict | None = None) -> Flask:
         upload = request.files.get("report")
         watermark = ledger.posted_watermark(conn)
         try:
+            # A legacy ledger that mixes business dates cannot be audited:
+            # refuse before any analysis so no new run record is saved.
+            ledger.ensure_ledger_consistent(conn)
             if upload is None or not upload.filename:
                 raise ValidationError("请选择日报 CSV 文件")
             parsed = reports.parse_report_csv(upload.read())
@@ -217,6 +224,9 @@ def create_app(config: dict | None = None) -> Flask:
                 parsed=parsed,
                 result=result,
             )
+        except ConflictError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("audit_page"))
         except ValidationError as exc:
             flash(str(exc), "error")
             return redirect(url_for("audit_page"))
@@ -259,6 +269,8 @@ def create_app(config: dict | None = None) -> Flask:
             run=run,
             observations=by_page,
             current_watermark=ledger.posted_watermark(conn),
+            current_ledger_date=ledger.ledger_date(conn),
+            date_conflicts=ledger.ledger_date_conflict(conn),
             active=ledger.active_batch(conn),
         )
 

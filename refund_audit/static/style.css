@@ -48,6 +48,9 @@ footer { max-width: 1180px; margin: 0 auto 40px; padding: 0 20px; color: var(--m
   background: #fff7e6; border: 1px solid #f0d9a8; color: var(--warn);
   padding: 12px 14px; border-radius: 8px; margin: 0 0 18px;
 }
+.notice.danger {
+  background: #fdecea; border-color: #f2c4bf; color: var(--bad);
+}
 
 .flashes { list-style: none; padding: 0; margin: 0 0 18px; }
 .flash { padding: 12px 14px; border-radius: 8px; margin-bottom: 8px; border: 1px solid; }

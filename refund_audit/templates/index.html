@@ -11,6 +11,10 @@
     <strong class="value">{{ next_seq }}</strong>
   </div>
   <div class="card">
+    <span class="label">台账业务日期</span>
+    <strong class="value">{{ ledger_date or "未定" }}</strong>
+  </div>
+  <div class="card">
     <span class="label">当前补账中批次</span>
     <strong class="value">
       {% if active %}#{{ active.id }}{% else %}无{% endif %}
@@ -18,16 +22,36 @@
   </div>
 </section>
 
+{% if date_conflicts %}
+<div class="notice danger">
+  台账中已有不同业务日期的批次入账，冲突日期：<strong>{{ date_conflicts|join("、") }}</strong>。
+  台账处于日期冲突状态：已拒绝新的入账和新的核查，且不会保存新的核查记录；
+  历史核查仍可查看并下载原 JSON。请先人工处理历史数据后再继续。
+</div>
+{% endif %}
+
 {% if active %}
 <div class="notice">
   批次 #{{ active.id }} 正在补账中，尚未分配批号。核查仍以已入账的第 0–{{ watermark }} 批为准；
   请复核后入账或标记失败，才能继续提交新的补账批次。
+  {% if active.biz_date and ledger_date and active.biz_date != ledger_date %}
+  <br><strong>注意：</strong>该批次业务日期 {{ active.biz_date }} 与台账日期 {{ ledger_date }}
+  不一致，点“入账”会被拒绝并保留补账中状态、不占批号。
+  {% endif %}
 </div>
 {% endif %}
 
 <section class="panel">
   <h2>提交补账批次</h2>
-  <p class="muted">每行一个门店，金额为整数分（可为负）。提交后进入“补账中”，复核无误再入账，入账时原子分配连续批号。</p>
+  <p class="muted">
+    每行一个门店，金额为整数分（可为负）。提交后进入“补账中”，复核无误再入账，入账时原子分配连续批号。
+  </p>
+  <p class="hint">
+    单日台账规则：首个<strong>带业务日期且成功入账</strong>的批次定下台账日期
+    （当前：{% if ledger_date %}<strong>{{ ledger_date }}</strong>{% else %}<strong>未定</strong>{% endif %}）。
+    业务日期留空的批次照常入账，且不参与定日；补账中、失败的批次也不参与定日。
+    入账批次的业务日期若与台账日期不同，会提示日期冲突：保留“补账中”状态、不占批号。
+  </p>
   <form method="post" action="{{ url_for('create_batch') }}" id="batch-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="field-row">
@@ -110,7 +134,7 @@
   <h2>最近核查</h2>
   {% if runs %}
   <table class="grid">
-    <thead><tr><th>#</th><th>时间</th><th>文件</th><th>页数</th><th>行数</th><th>核查水位</th><th>结论</th><th></th></tr></thead>
+    <thead><tr><th>#</th><th>时间</th><th>文件</th><th>页数</th><th>行数</th><th>核查水位</th><th>台账业务日期</th><th>结论</th><th></th></tr></thead>
     <tbody>
       {% for run in runs %}
       <tr>
@@ -120,6 +144,7 @@
         <td>{{ run.page_count }}</td>
         <td>{{ run.row_count }}</td>
         <td>0–{{ run.watermark }}</td>
+        <td>{{ run.ledger_date or "未定" }}</td>
         <td>
           {% if run.full_export %}<span class="badge posted">可拼全</span>
           {% else %}<span class="badge failed">第 {{ run.earliest_break_page }} 页断开</span>{% endif %}

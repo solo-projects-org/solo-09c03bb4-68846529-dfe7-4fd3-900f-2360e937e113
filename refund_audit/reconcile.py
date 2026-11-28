@@ -63,6 +63,7 @@ class AuditAnalysis:
     break_reason: str | None = None
     same_batch_possible: bool = False
     same_batch: tuple[int, ...] = ()
+    ledger_date: str | None = None
 
     @property
     def same_batch_intervals(self) -> list[Interval]:
@@ -71,6 +72,7 @@ class AuditAnalysis:
     def to_dict(self) -> dict:
         return {
             "watermark": self.watermark,
+            "ledger_date": self.ledger_date,
             "full_export": self.full_export,
             "earliest_break_page": self.earliest_break_page,
             "break_reason": self.break_reason,
@@ -168,6 +170,11 @@ def analyze(
     A page matches batch ``k`` when every (store, amount) on the page equals
     the cumulative posted balance for that store after batches 1..k.  Batch 0
     is the all-zero opening state.
+
+    The run is pinned to one posted snapshot: only posted batches with
+    ``seq <= watermark`` are considered, and the ledger date is read from that
+    same snapshot (``None`` when no posted batch at or below the watermark
+    carries a business date).
     """
     if not pages:
         raise ValueError("至少需要一页数据才能核查")
@@ -184,6 +191,16 @@ def analyze(
 
     stores = {store for page in pages for store, _ in page.rows}
     deltas_by_seq = _load_deltas(conn, watermark, stores, max_batches)
+
+    # Snapshot the single-day ledger date from the same watermark used for
+    # the balances, so a historical run keeps showing the date it ran under.
+    date_row = conn.execute(
+        "SELECT biz_date FROM batches "
+        "WHERE status = 'posted' AND biz_date IS NOT NULL AND seq <= ? "
+        "ORDER BY seq LIMIT 1",
+        (watermark,),
+    ).fetchone()
+    snapshot_ledger_date = None if date_row is None else date_row["biz_date"]
 
     # Inverted index: store -> [(page index, expected amount)].  A page matches
     # a batch exactly when every one of its stores currently equals the page
@@ -240,7 +257,9 @@ def analyze(
         )
         for index, page in enumerate(pages)
     ]
-    result = AuditAnalysis(watermark=watermark, pages=analyses)
+    result = AuditAnalysis(
+        watermark=watermark, pages=analyses, ledger_date=snapshot_ledger_date
+    )
 
     # Feasibility of a prefix: the smallest reachable batch for each page is
     # enough, because a smaller earlier batch never makes a later page harder.

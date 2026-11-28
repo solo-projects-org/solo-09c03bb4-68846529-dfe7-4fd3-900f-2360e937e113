@@ -144,14 +144,16 @@ def save_run(conn, *, watermark: int, filename: str, parsed: ParsedReport, resul
         cur = conn.execute(
             """
             INSERT INTO audit_runs(
-                created_at, watermark, source_filename, page_count, row_count,
-                full_export, earliest_break_page, earliest_break_reason,
-                same_batch_possible, same_batch_intervals, pages_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                created_at, watermark, ledger_date, source_filename, page_count,
+                row_count, full_export, earliest_break_page,
+                earliest_break_reason, same_batch_possible,
+                same_batch_intervals, pages_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 utcnow(),
                 watermark,
+                result.ledger_date,
                 filename,
                 parsed.page_count,
                 parsed.row_count,
@@ -191,6 +193,7 @@ def load_run(conn, run_id: int) -> dict | None:
         "id": int(row["id"]),
         "created_at": row["created_at"],
         "watermark": int(row["watermark"]),
+        "ledger_date": row["ledger_date"],
         "source_filename": row["source_filename"],
         "page_count": int(row["page_count"]),
         "row_count": int(row["row_count"]),
@@ -206,8 +209,8 @@ def load_run(conn, run_id: int) -> dict | None:
 def list_runs(conn, limit: int = 50) -> list[dict]:
     rows = conn.execute(
         """
-        SELECT id, created_at, watermark, source_filename, page_count, row_count,
-               full_export, earliest_break_page
+        SELECT id, created_at, watermark, ledger_date, source_filename,
+               page_count, row_count, full_export, earliest_break_page
           FROM audit_runs
          ORDER BY id DESC
          LIMIT ?
@@ -219,6 +222,7 @@ def list_runs(conn, limit: int = 50) -> list[dict]:
             "id": int(r["id"]),
             "created_at": r["created_at"],
             "watermark": int(r["watermark"]),
+            "ledger_date": r["ledger_date"],
             "source_filename": r["source_filename"],
             "page_count": int(r["page_count"]),
             "row_count": int(r["row_count"]),
